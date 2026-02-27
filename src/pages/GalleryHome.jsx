@@ -290,7 +290,7 @@ export default function GalleryHome() {
             <span className="title-secondary">作品集</span>
           </h1>
           <p>
-            如果那天我不存在了，那么这个世界就失去了它的意义
+          世界存在，不是因为它客观，而是因为我仍在感知它
           </p>
           <div className="hero-dots">
             {heroItems.map((item, idx) => (
@@ -410,7 +410,7 @@ export default function GalleryHome() {
           <div className="pic-copy">
             <p className="eyebrow">今日精选</p>
             <h2>{albums[0]?.name || "精选故事"}</h2>
-            <p>精选每日画面，强调构图、光线和叙事气质。</p>
+            <p>让光线、色彩与留白在同一帧里相遇，照片的美不靠喧哗，而靠节制。</p>
             {albums[0] ? <Link to={`/album/${albums[0].slug}`}>查看故事</Link> : null}
           </div>
           <div className="pic-media">
@@ -419,8 +419,8 @@ export default function GalleryHome() {
         </article>
         <article className="archive-note" id="numbers">
           <p className="eyebrow">档案注记</p>
-          <h3>让每一组影像都拥有封面级叙事。</h3>
-          <p>从城市街头到自然光影，照片不是堆叠，而是连续的视觉章节。</p>
+          <h3>影像，是光影在一瞬间的秩序。</h3>
+          <p>每一帧都应被当作时间的剪影：在明暗交错的刹那，为记忆留下可被反复凝视的证词。</p>
           <div className="number-grid">
             <article>
               <h4>{totalPhotos.toLocaleString("zh-CN")}</h4>
