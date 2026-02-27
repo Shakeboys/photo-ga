@@ -1,0 +1,451 @@
+require("dotenv").config();
+const path = require("path");
+const fs = require("fs");
+const express = require("express");
+const session = require("express-session");
+const cookieParser = require("cookie-parser");
+const cors = require("cors");
+const bcrypt = require("bcryptjs");
+const multer = require("multer");
+const { randomUUID } = require("crypto");
+const { imagex } = require("@volcengine/openapi");
+const { db, initDb } = require("./db");
+
+const app = express();
+const PORT = Number(process.env.PORT || 3000);
+const distPath = path.join(__dirname, "dist");
+const localUploadDir = path.join(__dirname, "public", "uploads");
+
+if (!fs.existsSync(localUploadDir)) {
+  fs.mkdirSync(localUploadDir, { recursive: true });
+}
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, localUploadDir),
+    filename: (_req, file, cb) => {
+      const ext = path.extname(file.originalname || "").toLowerCase();
+      const safeExt = [".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"].includes(ext) ? ext : ".jpg";
+      cb(null, `${Date.now()}-${randomUUID()}${safeExt}`);
+    }
+  }),
+  limits: { fileSize: 100 * 1024 * 1024 }
+});
+
+initDb();
+
+app.use(express.urlencoded({ extended: true }));
+app.use(express.json());
+app.use(cookieParser());
+app.use(
+  cors({
+    origin: ["http://localhost:5173", "http://127.0.0.1:5173"],
+    credentials: true
+  })
+);
+app.use(
+  session({
+    secret: process.env.SESSION_SECRET || "vogue-photo-site-secret",
+    resave: false,
+    saveUninitialized: false,
+    cookie: { maxAge: 1000 * 60 * 60 * 24 * 7 }
+  })
+);
+
+function slugify(input) {
+  return String(input || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function requireAuth(req, res, next) {
+  if (!req.session.userId) return res.status(401).json({ error: "Unauthorized" });
+  next();
+}
+
+function getImagexClient() {
+  const accessKeyId = process.env.VOLCENGINE_ACCESS_KEY_ID;
+  const secretAccessKey = process.env.VOLCENGINE_SECRET_ACCESS_KEY;
+  const region = process.env.VOLCENGINE_REGION || "cn-north-1";
+  if (!accessKeyId || !secretAccessKey) return null;
+
+  return imagex.defaultService({
+    accessKeyId,
+    secretKey: secretAccessKey,
+    region
+  });
+}
+
+function xmur3(str) {
+  let h = 1779033703 ^ str.length;
+  for (let i = 0; i < str.length; i += 1) {
+    h = Math.imul(h ^ str.charCodeAt(i), 3432918353);
+    h = (h << 13) | (h >>> 19);
+  }
+  return function seedFactory() {
+    h = Math.imul(h ^ (h >>> 16), 2246822507);
+    h = Math.imul(h ^ (h >>> 13), 3266489909);
+    return (h ^= h >>> 16) >>> 0;
+  };
+}
+
+function mulberry32(seed) {
+  return function random() {
+    let t = (seed += 0x6d2b79f5);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function getFeaturedDateKey() {
+  const tz = process.env.FEATURED_POOL_TIMEZONE || "Asia/Shanghai";
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: tz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(new Date());
+  const map = {};
+  parts.forEach((p) => {
+    if (p.type !== "literal") map[p.type] = p.value;
+  });
+  return `${map.year}-${map.month}-${map.day}`;
+}
+
+function deterministicShuffle(items, seedText) {
+  const nextSeed = xmur3(seedText);
+  const rand = mulberry32(nextSeed());
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rand() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+app.get("/api/auth/me", (req, res) => {
+  res.json({ authenticated: Boolean(req.session.userId) });
+});
+
+app.post("/api/auth/login", (req, res) => {
+  const { username, password } = req.body;
+  const user = db.prepare("SELECT * FROM users WHERE username = ?").get(username);
+  if (!user || !bcrypt.compareSync(password, user.password_hash)) {
+    return res.status(401).json({ error: "用户名或密码错误" });
+  }
+  req.session.userId = user.id;
+  res.json({ ok: true });
+});
+
+app.post("/api/auth/logout", requireAuth, (req, res) => {
+  req.session.destroy(() => res.json({ ok: true }));
+});
+
+app.get("/api/albums", (req, res) => {
+  const albums = db
+    .prepare(
+      `SELECT a.*,
+      (
+        SELECT COUNT(*) FROM photos p
+        WHERE p.album_id = a.id AND p.published = 1
+      ) AS photo_count,
+      (
+        SELECT COALESCE(NULLIF(p.cover_url, ''), p.image_url)
+        FROM photos p
+        WHERE p.album_id = a.id AND p.published = 1
+        ORDER BY p.sort_order ASC, p.created_at DESC
+        LIMIT 1
+      ) AS first_photo_url,
+      COALESCE(
+        NULLIF(a.cover_url, ''),
+        (
+          SELECT COALESCE(NULLIF(p.cover_url, ''), p.image_url)
+          FROM photos p
+          WHERE p.album_id = a.id AND p.published = 1
+          ORDER BY p.sort_order ASC, p.created_at DESC
+          LIMIT 1
+        )
+      ) AS hero_image_url
+      FROM albums a
+      WHERE a.is_public = 1
+      ORDER BY a.sort_order ASC, a.created_at DESC`
+    )
+    .all();
+  res.json({ albums });
+});
+
+app.get("/api/albums/:slug", (req, res) => {
+  const album = db
+    .prepare(
+      "SELECT * FROM albums WHERE slug = ? AND is_public = 1"
+    )
+    .get(req.params.slug);
+  if (!album) return res.status(404).json({ error: "Album not found" });
+
+  const photos = db
+    .prepare(
+      "SELECT * FROM photos WHERE album_id = ? AND published = 1 ORDER BY sort_order ASC, created_at DESC"
+    )
+    .all(album.id);
+  res.json({ album, photos });
+});
+
+app.get("/api/photos/:slug", (req, res) => {
+  const photo = db
+    .prepare(
+      `SELECT p.*, a.slug AS album_slug, a.is_public AS album_is_public
+      FROM photos p LEFT JOIN albums a ON a.id = p.album_id
+      WHERE p.slug = ? AND p.published = 1`
+    )
+    .get(req.params.slug);
+  if (!photo || !photo.album_is_public) return res.status(404).json({ error: "Photo not found" });
+  res.json({ photo });
+});
+
+app.get("/api/featured-photos", (req, res) => {
+  const limit = Math.max(1, Math.min(24, Number(req.query.limit || 8)));
+  const rows = db
+    .prepare(
+      `SELECT p.id, p.title, p.slug, p.image_url, p.cover_url, p.sort_order, p.created_at,
+      a.id AS album_id, a.slug AS album_slug, a.name AS album_name
+      FROM photos p
+      INNER JOIN albums a ON a.id = p.album_id
+      WHERE p.published = 1 AND p.is_featured = 1 AND a.is_public = 1`
+    )
+    .all();
+
+  const dateKey = getFeaturedDateKey();
+  const shuffled = deterministicShuffle(rows, `featured:${dateKey}`);
+  res.json({
+    dateKey,
+    photos: shuffled.slice(0, limit)
+  });
+});
+
+app.get("/api/admin/albums", requireAuth, (req, res) => {
+  const albums = db.prepare("SELECT * FROM albums ORDER BY sort_order ASC, created_at DESC").all();
+  res.json({ albums });
+});
+
+app.get("/api/admin/albums/:id", requireAuth, (req, res) => {
+  const album = db.prepare("SELECT * FROM albums WHERE id = ?").get(req.params.id);
+  if (!album) return res.status(404).json({ error: "Not found" });
+  res.json({ album });
+});
+
+app.post("/api/admin/albums", requireAuth, (req, res) => {
+  const data = req.body;
+  const name = (data.name || "").trim();
+  const slug = slugify(data.slug || name);
+  if (!name || !slug) return res.status(400).json({ error: "专辑名称与 Slug 为必填" });
+  try {
+    const info = db
+      .prepare(
+        "INSERT INTO albums (name, slug, description, cover_url, sort_order, is_public) VALUES (?, ?, ?, ?, ?, ?)"
+      )
+      .run(
+        name,
+        slug,
+        data.description || "",
+        data.cover_url || "",
+        Number(data.sort_order || 0),
+        data.is_public ? 1 : 0
+      );
+    res.json({ ok: true, id: info.lastInsertRowid });
+  } catch (err) {
+    res.status(400).json({ error: err.message.includes("UNIQUE") ? "Slug 已存在，请更换" : "保存失败" });
+  }
+});
+
+app.put("/api/admin/albums/:id", requireAuth, (req, res) => {
+  const data = req.body;
+  const id = Number(req.params.id);
+  const name = (data.name || "").trim();
+  const slug = slugify(data.slug || name);
+  if (!name || !slug) return res.status(400).json({ error: "专辑名称与 Slug 为必填" });
+  try {
+    db.prepare(
+      "UPDATE albums SET name = ?, slug = ?, description = ?, cover_url = ?, sort_order = ?, is_public = ? WHERE id = ?"
+    ).run(
+      name,
+      slug,
+      data.description || "",
+      data.cover_url || "",
+      Number(data.sort_order || 0),
+      data.is_public ? 1 : 0,
+      id
+    );
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: err.message.includes("UNIQUE") ? "Slug 已存在，请更换" : "更新失败" });
+  }
+});
+
+app.delete("/api/admin/albums/:id", requireAuth, (req, res) => {
+  const id = Number(req.params.id);
+  db.prepare("UPDATE photos SET album_id = NULL WHERE album_id = ?").run(id);
+  db.prepare("DELETE FROM albums WHERE id = ?").run(id);
+  res.json({ ok: true });
+});
+
+app.get("/api/admin/photos", requireAuth, (req, res) => {
+  const photos = db
+    .prepare(
+      `SELECT p.*, a.name AS album_name FROM photos p
+      LEFT JOIN albums a ON a.id = p.album_id
+      ORDER BY p.sort_order ASC, p.created_at DESC`
+    )
+    .all();
+  res.json({ photos });
+});
+
+app.get("/api/admin/photos/:id", requireAuth, (req, res) => {
+  const photo = db.prepare("SELECT * FROM photos WHERE id = ?").get(req.params.id);
+  if (!photo) return res.status(404).json({ error: "Not found" });
+  res.json({ photo });
+});
+
+app.post("/api/admin/photos", requireAuth, (req, res) => {
+  const data = req.body;
+  const title = (data.title || "").trim();
+  const slug = slugify(data.slug || title);
+  const imageUrl = (data.image_url || "").trim();
+  if (!title || !slug || !imageUrl) return res.status(400).json({ error: "标题、Slug、图片地址为必填" });
+  try {
+    const info = db
+      .prepare(
+        `INSERT INTO photos
+        (album_id, title, slug, description, image_url, cover_url, tags, shoot_date, location, camera, sort_order, published, is_featured)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        data.album_id ? Number(data.album_id) : null,
+        title,
+        slug,
+        data.description || "",
+        imageUrl,
+        data.cover_url || "",
+        data.tags || "",
+        data.shoot_date || "",
+        data.location || "",
+        data.camera || "",
+        Number(data.sort_order || 0),
+        1,
+        data.is_featured ? 1 : 0
+      );
+    res.json({ ok: true, id: info.lastInsertRowid });
+  } catch (err) {
+    res.status(400).json({ error: err.message.includes("UNIQUE") ? "Slug 已存在，请更换" : "保存失败" });
+  }
+});
+
+app.put("/api/admin/photos/:id", requireAuth, (req, res) => {
+  const data = req.body;
+  const id = Number(req.params.id);
+  const title = (data.title || "").trim();
+  const slug = slugify(data.slug || title);
+  const imageUrl = (data.image_url || "").trim();
+  if (!title || !slug || !imageUrl) return res.status(400).json({ error: "标题、Slug、图片地址为必填" });
+  try {
+    db.prepare(
+      `UPDATE photos SET
+      album_id = ?, title = ?, slug = ?, description = ?, image_url = ?, cover_url = ?, tags = ?,
+      shoot_date = ?, location = ?, camera = ?, sort_order = ?, published = ?, is_featured = ?
+      WHERE id = ?`
+    ).run(
+      data.album_id ? Number(data.album_id) : null,
+      title,
+      slug,
+      data.description || "",
+      imageUrl,
+      data.cover_url || "",
+      data.tags || "",
+      data.shoot_date || "",
+      data.location || "",
+      data.camera || "",
+      Number(data.sort_order || 0),
+      1,
+      data.is_featured ? 1 : 0,
+      id
+    );
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: err.message.includes("UNIQUE") ? "Slug 已存在，请更换" : "更新失败" });
+  }
+});
+
+app.delete("/api/admin/photos/:id", requireAuth, (req, res) => {
+  db.prepare("DELETE FROM photos WHERE id = ?").run(req.params.id);
+  res.json({ ok: true });
+});
+
+app.get("/api/admin/imagex/upload-config", requireAuth, (req, res) => {
+  const serviceId = process.env.VOLCENGINE_IMAGEX_SERVICE_ID || "";
+  const appId = process.env.VOLCENGINE_IMAGEX_APP_ID || "";
+  const publicBase = process.env.VOLCENGINE_IMAGE_PUBLIC_BASE_URL || "";
+  const uploadHost = process.env.VOLCENGINE_IMAGEX_UPLOAD_HOST || "";
+  res.json({ serviceId, appId, publicBase, uploadHost });
+});
+
+app.post("/api/admin/imagex/upload-token", requireAuth, (req, res) => {
+  try {
+    const client = getImagexClient();
+    if (!client) return res.status(400).json({ error: "缺少火山引擎 AK/SK 配置" });
+
+    const policy = {
+      Statement: [
+        {
+          Effect: "Allow",
+          Action: ["ImageX:ApplyImageUpload", "ImageX:CommitImageUpload"],
+          Resource: ["*"]
+        }
+      ]
+    };
+    const expireSeconds = Number(req.body?.expireSeconds || 1800);
+    const uploadAuthToken = client.signSts2(policy, expireSeconds);
+    res.json({
+      uploadAuthToken,
+      expireSeconds
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message || "生成 ImageX 上传凭证失败" });
+  }
+});
+
+app.post("/api/admin/local-upload", requireAuth, (req, res) => {
+  upload.single("file")(req, res, (err) => {
+    if (err) {
+      if (err instanceof multer.MulterError) {
+        if (err.code === "LIMIT_FILE_SIZE") {
+          return res.status(400).json({ error: "文件过大，当前限制 100MB" });
+        }
+        return res.status(400).json({ error: `上传失败: ${err.code}` });
+      }
+      return res.status(400).json({ error: err.message || "上传失败" });
+    }
+
+    if (!req.file) return res.status(400).json({ error: "未接收到文件（字段名应为 file）" });
+    const relativeUrl = `/local-uploads/${req.file.filename}`;
+    const origin = `${req.protocol}://${req.get("host")}`;
+    return res.json({
+      ok: true,
+      url: `${origin}${relativeUrl}`,
+      relativeUrl,
+      filename: req.file.filename
+    });
+  });
+});
+
+app.use("/local-uploads", express.static(localUploadDir));
+app.use(express.static(distPath));
+app.get("*", (req, res) => {
+  if (req.path.startsWith("/api")) return res.status(404).json({ error: "Not found" });
+  return res.sendFile(path.join(distPath, "index.html"));
+});
+
+app.listen(PORT, "127.0.0.1", () => {
+  console.log(`Server running at http://127.0.0.1:${PORT}`);
+});
