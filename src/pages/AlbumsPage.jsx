@@ -29,7 +29,7 @@ export default function AlbumsPage() {
       <section className="albums-hero" id="albums-top">
         <p className="eyebrow">Editorial Selection</p>
         <h1>专辑列表</h1>
-        <p>按章节浏览所有公开专辑，点击任意卡片进入对应专辑。</p>
+        <p>看看我的每一次出行，我的世界。</p>
       </section>
 
       <section className="albums-grid-wrap" id="albums-list">
