@@ -1469,11 +1469,72 @@ button {
   gap: 12px;
 }
 
+.admin-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.admin-main-pane {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
 .admin-card {
   border: 1px solid #dbe1ea;
   border-radius: 14px;
   background: #ffffff;
   padding: 14px;
+}
+
+.admin-toolbar-card {
+  padding: 16px;
+}
+
+.admin-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 14px;
+}
+
+.admin-toolbar h2 {
+  margin: 4px 0 6px;
+  font-size: 24px;
+  line-height: 1;
+  font-family: "Cormorant Garamond", serif;
+}
+
+.admin-panel-kicker {
+  margin: 0;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  color: #727a89;
+}
+
+.admin-toolbar-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.admin-search,
+.admin-filter {
+  min-width: 180px;
+  background: #f8fafc;
+}
+
+.admin-toolbar-meta {
+  display: flex;
+  gap: 14px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: #707887;
 }
 
 .admin-card-head {
@@ -1499,6 +1560,135 @@ button {
   gap: 8px;
 }
 
+.admin-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(12, 16, 24, 0.48);
+  backdrop-filter: blur(6px);
+}
+
+.admin-modal-panel {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  padding: 18px;
+  box-shadow: 0 20px 54px rgba(9, 14, 22, 0.22);
+}
+
+.admin-photo-modal {
+  width: min(760px, calc(100vw - 32px));
+}
+
+.admin-side-panel {
+  position: sticky;
+  top: 16px;
+}
+
+.admin-editor-empty,
+.admin-empty-state {
+  border: 1px dashed #d8dee7;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #fafbfd, #f2f5f9);
+  padding: 18px;
+}
+
+.admin-editor-empty h3,
+.admin-empty-state h3 {
+  margin: 6px 0 8px;
+  font-size: 24px;
+  line-height: 1;
+  font-family: "Cormorant Garamond", serif;
+}
+
+.admin-editor-empty p:last-child,
+.admin-empty-state p:last-child {
+  margin: 0;
+  color: #697283;
+}
+
+.admin-list-stack {
+  display: grid;
+  gap: 10px;
+}
+
+.admin-entity-card {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: center;
+  border: 1px solid #dce2eb;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #ffffff, #f7f9fc);
+  padding: 10px;
+}
+
+.admin-entity-card img {
+  width: 120px;
+  height: 90px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid #e2e7ef;
+}
+
+.admin-entity-copy {
+  min-width: 0;
+}
+
+.admin-entity-kicker {
+  margin: 0;
+  font-size: 11px;
+  color: #7b8494;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.admin-entity-copy h3 {
+  margin: 4px 0 6px;
+  font-size: 22px;
+  line-height: 1;
+  font-family: "Cormorant Garamond", serif;
+}
+
+.admin-entity-copy p {
+  margin: 0;
+  color: #57606f;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.admin-meta-chips {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.admin-meta-chips span {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: #eef2f6;
+  color: #5e6777;
+  font-size: 12px;
+}
+
+.admin-entity-actions {
+  display: grid;
+  gap: 8px;
+}
+
+.admin-load-more {
+  justify-self: start;
+}
+
 .check-row {
   display: flex;
   gap: 8px;
@@ -1507,11 +1697,56 @@ button {
   color: #3f4652;
 }
 
+.photo-create-mode-switch {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mode-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid #d5dce6;
+  border-radius: 999px;
+  background: #f7f9fc;
+  color: #445062;
+  cursor: pointer;
+}
+
+.mode-option.active {
+  border-color: #11151d;
+  background: #11151d;
+  color: #f7f9fc;
+}
+
+.mode-option input {
+  margin: 0;
+}
+
 .upload-row {
   display: flex;
   gap: 8px;
   align-items: center;
   flex-wrap: wrap;
+}
+
+.batch-upload-panel {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px dashed #d4dbe6;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #fbfcfe, #f3f6fa);
+}
+
+.batch-upload-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #364152;
 }
 
 .upload-btn {
@@ -1627,6 +1862,10 @@ button {
   grid-template-columns: 1.5fr 1fr 0.8fr 1fr;
 }
 
+.admin-photo-grid {
+  grid-template-columns: 1.7fr 1fr 0.8fr 0.8fr 0.9fr;
+}
+
 .photo-name {
   display: flex;
   align-items: center;
@@ -1653,6 +1892,28 @@ button {
   border-radius: 8px;
   object-fit: cover;
   border: 1px solid #e1e5ec;
+}
+
+.admin-photo-title {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.admin-photo-title strong {
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.admin-photo-title small {
+  color: #757e8d;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .badge {
@@ -1909,13 +2170,59 @@ button.ghost.danger {
     grid-template-columns: 1fr;
   }
 
+  .admin-workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-side-panel {
+    position: static;
+  }
+
+  .admin-modal-backdrop {
+    padding: 12px;
+    align-items: start;
+    overflow: auto;
+  }
+
+  .admin-modal-panel,
+  .admin-photo-modal {
+    width: min(100%, 760px);
+    max-height: none;
+  }
+
+  .admin-toolbar {
+    grid-template-columns: 1fr;
+    display: grid;
+  }
+
+  .admin-toolbar-actions {
+    justify-content: flex-start;
+  }
+
+  .admin-search,
+  .admin-filter {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .admin-entity-card {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-entity-card img {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 4 / 3;
+  }
+
   .form-row-two {
     grid-template-columns: 1fr;
   }
 
   .admin-table-head,
   .admin-table-row,
-  .photo-cols {
+  .photo-cols,
+  .admin-photo-grid {
     grid-template-columns: 1fr;
   }
 

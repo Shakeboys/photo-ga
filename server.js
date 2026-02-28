@@ -60,6 +60,21 @@ function slugify(input) {
     .replace(/^-+|-+$/g, "");
 }
 
+function ensureUniquePhotoSlug(input, excludeId = null) {
+  const baseSlug = slugify(input) || `photo-${Date.now()}`;
+  let candidate = baseSlug;
+  let suffix = 2;
+
+  while (true) {
+    const row = excludeId
+      ? db.prepare("SELECT id FROM photos WHERE slug = ? AND id != ?").get(candidate, excludeId)
+      : db.prepare("SELECT id FROM photos WHERE slug = ?").get(candidate);
+    if (!row) return candidate;
+    candidate = `${baseSlug}-${suffix}`;
+    suffix += 1;
+  }
+}
+
 function requireAuth(req, res, next) {
   if (!req.session.userId) return res.status(401).json({ error: "Unauthorized" });
   next();
@@ -311,7 +326,7 @@ app.get("/api/admin/photos/:id", requireAuth, (req, res) => {
 app.post("/api/admin/photos", requireAuth, (req, res) => {
   const data = req.body;
   const title = (data.title || "").trim();
-  const slug = slugify(data.slug || title);
+  const slug = ensureUniquePhotoSlug(data.slug || title);
   const imageUrl = (data.image_url || "").trim();
   if (!title || !slug || !imageUrl) return res.status(400).json({ error: "标题、Slug、图片地址为必填" });
   try {
@@ -342,11 +357,72 @@ app.post("/api/admin/photos", requireAuth, (req, res) => {
   }
 });
 
+app.post("/api/admin/photos/batch", requireAuth, (req, res) => {
+  const data = req.body || {};
+  const items = Array.isArray(data.items) ? data.items : [];
+
+  if (!items.length) {
+    return res.status(400).json({ error: "请至少提供一张照片" });
+  }
+
+  const insertPhoto = db.prepare(
+    `INSERT INTO photos
+    (album_id, title, slug, description, image_url, cover_url, tags, shoot_date, location, camera, sort_order, published, is_featured)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+
+  try {
+    const inserted = db.transaction(() =>
+      items.map((item, index) => {
+        const title = String(item?.title || "").trim();
+        const imageUrl = String(item?.image_url || "").trim();
+        if (!title || !imageUrl) {
+          throw new Error(`第 ${index + 1} 张缺少标题或图片地址`);
+        }
+
+        const slug = ensureUniquePhotoSlug(item.slug || title);
+        const sortOrder = Number(
+          item.sort_order ?? data.sort_order ?? index
+        );
+        const info = insertPhoto.run(
+          item.album_id ?? (data.album_id ? Number(data.album_id) : null),
+          title,
+          slug,
+          item.description ?? data.description ?? "",
+          imageUrl,
+          item.cover_url || imageUrl,
+          item.tags ?? data.tags ?? "",
+          item.shoot_date ?? data.shoot_date ?? "",
+          item.location ?? data.location ?? "",
+          item.camera ?? data.camera ?? "",
+          sortOrder,
+          1,
+          item.is_featured ?? (data.is_featured ? 1 : 0)
+        );
+
+        return {
+          id: info.lastInsertRowid,
+          title,
+          slug
+        };
+      })
+    )();
+
+    res.json({
+      ok: true,
+      createdCount: inserted.length,
+      items: inserted
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message || "批量保存失败" });
+  }
+});
+
 app.put("/api/admin/photos/:id", requireAuth, (req, res) => {
   const data = req.body;
   const id = Number(req.params.id);
   const title = (data.title || "").trim();
-  const slug = slugify(data.slug || title);
+  const slug = ensureUniquePhotoSlug(data.slug || title, id);
   const imageUrl = (data.image_url || "").trim();
   if (!title || !slug || !imageUrl) return res.status(400).json({ error: "标题、Slug、图片地址为必填" });
   try {
