@@ -1,9 +1,9 @@
-# Vogue 摄影作品站（React + Express + 火山引擎）
+# Vogue 摄影作品站（React + Express + 腾讯云 COS）
 
 一个面向摄影爱好者的个人作品集站点：
 - 前台：Vogue 风格公开照片集
 - 后台：登录后管理专辑、上传照片、分组、控制是否对外展示
-- 云服务：火山引擎对象存储上传签名（可对接 veImageX 分发域名）
+- 云服务：腾讯云 COS SDK 直传
 
 ## 1. 安装与启动
 
@@ -26,23 +26,29 @@ npm start
 
 `npm start` 会托管 `dist` 静态文件并提供 API。
 
-## 3. 火山引擎配置建议
+## 3. 腾讯云 COS 配置建议
 
-1. 开通 veImageX 并配置 AK/SK。
-2. 配置 `VOLCENGINE_IMAGE_PUBLIC_BASE_URL` 为图片分发域名。
-3. 配置 ImageX 上传参数：`VOLCENGINE_IMAGEX_APP_ID`、`VOLCENGINE_IMAGEX_SERVICE_ID`。
-4. 后台上传优先走：
-   - Node SDK：`@volcengine/openapi` 生成 `uploadAuthToken`
-   - JS SDK：`tt-uploader` 直传图片
-5. 若本地开发未开通 ImageX，会自动回退到本地上传：`public/uploads`。
-6. 数据库只存图片 URL，前台通过 URL 展示公开专辑与公开照片。
+1. 在 COS 创建存储桶，并记录 `Bucket` 与 `Region`。
+2. 配置 `.env` 中的 COS 参数：
+   - `TENCENT_COS_SECRET_ID`
+   - `TENCENT_COS_SECRET_KEY`
+   - `TENCENT_COS_BUCKET`
+   - `TENCENT_COS_REGION`
+   - `TENCENT_COS_PUBLIC_BASE_URL`
+3. 后台上传默认走：
+   - 后端使用 `qcloud-cos-sts` 生成最小权限临时密钥
+   - 前端使用 `cos-js-sdk-v5` 直传到 COS
+4. 若未配置 COS，会自动回退到本地上传：`public/uploads`。
+5. 数据库只存图片 URL，前台通过 URL 展示公开专辑与公开照片。
+6. 需要在 COS 存储桶上配置 CORS，至少允许你的前台来源对对象地址执行 `PUT`、`HEAD`、`GET`，并放行 `Content-Type`。
+7. 若前台要直接展示上传后的图片，`TENCENT_COS_PUBLIC_BASE_URL` 对应的域名必须能公开读到对象（例如公共读桶或已配置自定义 CDN/静态资源域名）。
 
-## 6. ImageX 接口
+## 6. COS 上传接口
 
-- `GET /api/admin/imagex/upload-config`
-  - 返回 `appId/serviceId/publicBase/uploadHost`
-- `POST /api/admin/imagex/upload-token`
-  - 基于 Node SDK 生成短期上传凭证 `uploadAuthToken`
+- `GET /api/admin/cos/upload-config`
+  - 返回 `enabled/publicBase/bucket/region`
+- `POST /api/admin/cos/sts`
+  - 返回 `bucket/region/key/publicUrl/startTime/expiredTime/credentials`
 - `POST /api/admin/local-upload`
   - 本地调试上传接口（`multipart/form-data`，字段名 `file`）
 

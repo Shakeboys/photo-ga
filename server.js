@@ -8,7 +8,7 @@ const cors = require("cors");
 const bcrypt = require("bcryptjs");
 const multer = require("multer");
 const { randomUUID } = require("crypto");
-const { imagex } = require("@volcengine/openapi");
+const STS = require("qcloud-cos-sts");
 const { db, initDb } = require("./db");
 
 const app = express();
@@ -80,16 +80,109 @@ function requireAuth(req, res, next) {
   next();
 }
 
-function getImagexClient() {
-  const accessKeyId = process.env.VOLCENGINE_ACCESS_KEY_ID;
-  const secretAccessKey = process.env.VOLCENGINE_SECRET_ACCESS_KEY;
-  const region = process.env.VOLCENGINE_REGION || "cn-north-1";
-  if (!accessKeyId || !secretAccessKey) return null;
+function getCosConfig() {
+  const secretId = process.env.TENCENT_COS_SECRET_ID || "";
+  const secretKey = process.env.TENCENT_COS_SECRET_KEY || "";
+  const bucket = process.env.TENCENT_COS_BUCKET || "";
+  const region = process.env.TENCENT_COS_REGION || "";
+  const keyPrefix = (process.env.TENCENT_COS_KEY_PREFIX || "uploads").replace(/^\/+|\/+$/g, "");
+  const credentialExpireSeconds = Math.max(
+    60,
+    Math.min(7200, Number(process.env.TENCENT_COS_SIGN_EXPIRE_SECONDS || 300))
+  );
+  if (!secretId || !secretKey || !bucket || !region) return null;
 
-  return imagex.defaultService({
-    accessKeyId,
-    secretKey: secretAccessKey,
-    region
+  const publicBase =
+    (process.env.TENCENT_COS_PUBLIC_BASE_URL || `https://${bucket}.cos.${region}.myqcloud.com`)
+      .trim()
+      .replace(/\/+$/, "") || `https://${bucket}.cos.${region}.myqcloud.com`;
+  const appId = String(bucket).slice(String(bucket).lastIndexOf("-") + 1);
+  if (!/^\d+$/.test(appId)) return null;
+
+  return {
+    secretId,
+    secretKey,
+    bucket,
+    region,
+    appId,
+    publicBase,
+    keyPrefix,
+    credentialExpireSeconds
+  };
+}
+
+function inferImageExtension(fileName, contentType) {
+  const ext = path.extname(fileName || "").toLowerCase();
+  if ([".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".heic"].includes(ext)) return ext;
+
+  const map = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+    "image/avif": ".avif",
+    "image/heic": ".heic"
+  };
+  return map[String(contentType || "").toLowerCase()] || ".jpg";
+}
+
+function buildCosObjectKey(fileName, contentType) {
+  const config = getCosConfig();
+  const ext = inferImageExtension(fileName, contentType);
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  const prefix = config?.keyPrefix ? `${config.keyPrefix}/` : "";
+  return `${prefix}${year}/${month}/${day}/${Date.now()}-${randomUUID()}${ext}`;
+}
+
+function getCosUploadActions() {
+  return [
+    "name/cos:PutObject",
+    "name/cos:PostObject",
+    "name/cos:InitiateMultipartUpload",
+    "name/cos:ListMultipartUploads",
+    "name/cos:ListParts",
+    "name/cos:UploadPart",
+    "name/cos:CompleteMultipartUpload"
+  ];
+}
+
+async function getCosTemporaryCredentials(objectKey) {
+  const config = getCosConfig();
+  if (!config) return null;
+
+  const startTime = Math.floor(Date.now() / 1000);
+  const policy = {
+    version: "2.0",
+    statement: [
+      {
+        action: getCosUploadActions(),
+        effect: "allow",
+        principal: { qcs: ["*"] },
+        resource: [`qcs::cos:${config.region}:uid/${config.appId}:${config.bucket}/${objectKey}`]
+      }
+    ]
+  };
+
+  return new Promise((resolve, reject) => {
+    STS.getCredential(
+      {
+        secretId: config.secretId,
+        secretKey: config.secretKey,
+        durationSeconds: config.credentialExpireSeconds,
+        policy
+      },
+      (err, data) => {
+        if (err) return reject(err);
+        if (!data?.credentials) return reject(new Error("腾讯云 STS 未返回临时密钥"));
+        return resolve({
+          ...data,
+          startTime
+        });
+      }
+    );
   });
 }
 
@@ -458,36 +551,50 @@ app.delete("/api/admin/photos/:id", requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-app.get("/api/admin/imagex/upload-config", requireAuth, (req, res) => {
-  const serviceId = process.env.VOLCENGINE_IMAGEX_SERVICE_ID || "";
-  const appId = process.env.VOLCENGINE_IMAGEX_APP_ID || "";
-  const publicBase = process.env.VOLCENGINE_IMAGE_PUBLIC_BASE_URL || "";
-  const uploadHost = process.env.VOLCENGINE_IMAGEX_UPLOAD_HOST || "";
-  res.json({ serviceId, appId, publicBase, uploadHost });
+app.get("/api/admin/cos/upload-config", requireAuth, (_req, res) => {
+  const config = getCosConfig();
+  if (!config) {
+    return res.json({
+      enabled: false,
+      publicBase: "",
+      bucket: "",
+      region: ""
+    });
+  }
+
+  return res.json({
+    enabled: true,
+    publicBase: config.publicBase,
+    bucket: config.bucket,
+    region: config.region
+  });
 });
 
-app.post("/api/admin/imagex/upload-token", requireAuth, (req, res) => {
+app.post("/api/admin/cos/sts", requireAuth, async (req, res) => {
   try {
-    const client = getImagexClient();
-    if (!client) return res.status(400).json({ error: "缺少火山引擎 AK/SK 配置" });
+    const config = getCosConfig();
+    if (!config) return res.status(400).json({ error: "缺少腾讯云 COS 配置" });
 
-    const policy = {
-      Statement: [
-        {
-          Effect: "Allow",
-          Action: ["ImageX:ApplyImageUpload", "ImageX:CommitImageUpload"],
-          Resource: ["*"]
-        }
-      ]
-    };
-    const expireSeconds = Number(req.body?.expireSeconds || 1800);
-    const uploadAuthToken = client.signSts2(policy, expireSeconds);
-    res.json({
-      uploadAuthToken,
-      expireSeconds
+    const fileName = String(req.body?.fileName || "");
+    const contentType = String(req.body?.contentType || "");
+    if (!fileName) return res.status(400).json({ error: "缺少文件名" });
+
+    const objectKey = buildCosObjectKey(fileName, contentType);
+    const tempKeys = await getCosTemporaryCredentials(objectKey);
+    if (!tempKeys?.credentials) return res.status(400).json({ error: "生成 COS 临时密钥失败" });
+
+    return res.json({
+      ok: true,
+      bucket: config.bucket,
+      region: config.region,
+      publicUrl: `${config.publicBase}/${String(objectKey).replace(/^\/+/, "")}`,
+      key: objectKey,
+      startTime: tempKeys.startTime,
+      expiredTime: tempKeys.expiredTime,
+      credentials: tempKeys.credentials
     });
   } catch (err) {
-    res.status(500).json({ error: err.message || "生成 ImageX 上传凭证失败" });
+    return res.status(500).json({ error: err.message || "生成 COS 临时密钥失败" });
   }
 });
 

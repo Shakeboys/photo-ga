@@ -575,7 +575,7 @@ export default function AdminDashboard() {
                       accept="image/*"
                       multiple
                       onChange={(e) => {
-                        handleBatchUpload(e.target.files, "imagex");
+                        handleBatchUpload(e.target.files, "cos");
                         e.target.value = "";
                       }}
                     />
@@ -625,7 +625,7 @@ export default function AdminDashboard() {
                     <input
                       type="file"
                       accept="image/*"
-                      onChange={(e) => handleOriginalUpload(e.target.files?.[0], "imagex")}
+                      onChange={(e) => handleOriginalUpload(e.target.files?.[0], "cos")}
                     />
                   </label>
                   <label className="upload-btn">
@@ -640,7 +640,7 @@ export default function AdminDashboard() {
                     上传封面
                     <input type="file" accept="image/*" onChange={(e) => uploadFile(e.target.files?.[0], "cover_url")} />
                   </label>
-                  <span className="muted">{uploading ? "上传中..." : "支持火山引擎直传"}</span>
+                  <span className="muted">{uploading ? "上传中..." : "支持腾讯云 COS 直传"}</span>
                 </div>
               </>
             ) : null}

@@ -14,51 +14,42 @@ export async function api(path, options = {}) {
   return data;
 }
 
-export async function uploadToImagexWithSdk(file) {
-  const [{ uploadAuthToken }, config] = await Promise.all([
-    api("/api/admin/imagex/upload-token", {
-      method: "POST",
-      body: JSON.stringify({})
-    }),
-    api("/api/admin/imagex/upload-config")
-  ]);
+export async function uploadToCos(file) {
+  const { enabled } = await api("/api/admin/cos/upload-config");
+  if (!enabled) throw new Error("未配置腾讯云 COS");
 
-  if (!uploadAuthToken) throw new Error("未获取到 ImageX 上传凭证");
-  if (!config?.serviceId) throw new Error("未配置 VOLCENGINE_IMAGEX_SERVICE_ID");
-  if (!config?.appId) throw new Error("未配置 VOLCENGINE_IMAGEX_APP_ID");
-
-  const TTUploaderModule = await import("tt-uploader");
-  const TTUploader = TTUploaderModule.default || TTUploaderModule;
-
-  const uri = await new Promise((resolve, reject) => {
-    const uploader = new TTUploader({
-      appId: Number(config.appId),
-      userId: "photo-admin-web",
-      imageConfig: { serviceId: config.serviceId },
-      uploadHost: config.uploadHost || undefined
-    });
-
-    const fileKey = uploader.addFile({
-      file,
-      type: "image",
-      stsToken: uploadAuthToken
-    });
-
-    uploader.on("error", (error) => reject(new Error(error?.message || "ImageX SDK 上传失败")));
-    uploader.on("complete", (result) => {
-      const uploadResult = result?.uploadResult || result || {};
-      const storeUri = uploadResult.StoreUri || uploadResult.storeUri || uploadResult.Uri || uploadResult.uri;
-      if (!storeUri) return reject(new Error("上传成功但未返回 StoreUri"));
-      resolve(storeUri);
-    });
-
-    uploader.start(fileKey);
+  const { bucket, region, key, publicUrl, startTime, expiredTime, credentials } = await api("/api/admin/cos/sts", {
+    method: "POST",
+    body: JSON.stringify({
+      fileName: file?.name || "image.jpg",
+      contentType: file?.type || "application/octet-stream"
+    })
   });
 
-  if (/^https?:\/\//i.test(uri)) return uri;
-  const publicBase = (config.publicBase || "").replace(/\/$/, "");
-  if (!publicBase) return uri;
-  return `${publicBase}/${String(uri).replace(/^\//, "")}`;
+  if (!credentials?.tmpSecretId || !credentials?.tmpSecretKey || !credentials?.sessionToken) {
+    throw new Error("COS 临时密钥返回不完整");
+  }
+
+  const COSModule = await import("cos-js-sdk-v5");
+  const COS = COSModule.default || COSModule;
+  const cos = new COS({
+    SecretId: credentials.tmpSecretId,
+    SecretKey: credentials.tmpSecretKey,
+    SecurityToken: credentials.sessionToken,
+    StartTime: startTime,
+    ExpiredTime: expiredTime
+  });
+
+  await cos.uploadFile({
+    Bucket: bucket,
+    Region: region,
+    Key: key,
+    Body: file,
+    ContentType: file?.type || undefined,
+    SliceSize: 1024 * 1024 * 5
+  });
+
+  return publicUrl;
 }
 
 export async function uploadToLocalStorage(file) {
@@ -76,7 +67,7 @@ export async function uploadToLocalStorage(file) {
 
 export async function uploadPhoto(file) {
   try {
-    return await uploadToImagexWithSdk(file);
+    return await uploadToCos(file);
   } catch (error) {
     return uploadToLocalStorage(file);
   }
