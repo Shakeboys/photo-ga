@@ -4,3 +4,7 @@ dist
 data.sqlite
 public/uploads
 .vscode
+
+.ssh/passphrase.txt
+.ssh/id_ed25519_github
+.ssh/id_ed25519_github.pub
